@@ -1,7 +1,5 @@
 const express = require("express");
 const router = express.Router();
-const fs = require("fs");
-const path = require("path");
 const productController = require("../controllers/product.controller");
 const Product = require("../model/product.model");
 const verfiyToken = require("../middleware/verfiytoken");
@@ -10,19 +8,23 @@ const asyncWrapper = require("../middleware/asyncwrapper");
 const {
   createProductValidation,
   updateProductValidation,
-  idValidation
+  idValidation,
 } = require("../middleware/product.validation");
 const validate = require("../middleware/validate");
 const isAdmin = require("../middleware/isAdmin");
+const { uploadBuffer, destroyByUrl } = require("../utils/cloudinaryUpload");
 
 const MAX_GALLERY_IMAGES = 10;
 
-const removeUploadedFile = (filename) => {
-  if (!filename) return;
+function getImageQuery(req) {
+  const raw = req.query.image;
+  if (!raw || typeof raw !== "string") return "";
   try {
-    fs.unlinkSync(path.join("uploads", filename));
-  } catch {}
-};
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
 
 // Create Product (protected)
 router.post(
@@ -31,7 +33,7 @@ router.post(
   isAdmin,
   upload.fields([
     { name: "mainImage", maxCount: 1 },
-    { name: "images", maxCount: 10 }
+    { name: "images", maxCount: 10 },
   ]),
   createProductValidation,
   validate,
@@ -51,7 +53,7 @@ router.put(
   isAdmin,
   upload.fields([
     { name: "mainImage", maxCount: 1 },
-    { name: "images", maxCount: 10 }
+    { name: "images", maxCount: 10 },
   ]),
   updateProductValidation,
   idValidation,
@@ -60,7 +62,14 @@ router.put(
 );
 
 // Delete Product (protected)
-router.delete("/:id", verfiyToken, isAdmin, idValidation, validate, productController.deleteProduct);
+router.delete(
+  "/:id",
+  verfiyToken,
+  isAdmin,
+  idValidation,
+  validate,
+  productController.deleteProduct
+);
 
 // Add a new image to images array
 router.post(
@@ -73,45 +82,60 @@ router.post(
     if (!product) return res.status(404).json({ message: "Product not found" });
     if (!req.file) return res.status(400).json({ message: "No image uploaded" });
     if (product.images.length >= MAX_GALLERY_IMAGES) {
-      removeUploadedFile(req.file.filename);
       return res.status(400).json({ message: "Maximum 10 gallery images allowed" });
     }
-    product.images.push(req.file.filename);
+    const uploaded = await uploadBuffer(req.file, "products");
+    product.images.push(uploaded.url);
     await product.save();
     res.json(productController.serializeProduct(product));
   })
 );
 
-// Replace a specific image in images array
+// Replace a specific image — identify via ?image=<encodeURIComponent(url)>
 router.put(
-  "/:id/images/:imageName",
+  "/:id/images",
   verfiyToken,
   isAdmin,
   upload.single("image"),
   asyncWrapper(async (req, res) => {
     const product = await Product.findById(req.params.id);
     if (!product) return res.status(404).json({ message: "Product not found" });
-    const idx = product.images.indexOf(req.params.imageName);
+
+    const imageUrl = getImageQuery(req);
+    if (!imageUrl) {
+      return res.status(400).json({ message: "Query param image is required" });
+    }
+
+    const idx = product.images.indexOf(imageUrl);
     if (idx === -1) return res.status(404).json({ message: "Image not found" });
     if (!req.file) return res.status(400).json({ message: "No image uploaded" });
-    removeUploadedFile(req.params.imageName);
-    product.images[idx] = req.file.filename;
+
+    await destroyByUrl(product.images[idx]);
+    const uploaded = await uploadBuffer(req.file, "products");
+    product.images[idx] = uploaded.url;
     await product.save();
     res.json(productController.serializeProduct(product));
   })
 );
 
-// Delete a specific image from images array
+// Delete a specific image — identify via ?image=<encodeURIComponent(url)>
 router.delete(
-  "/:id/images/:imageName",
+  "/:id/images",
   verfiyToken,
   isAdmin,
   asyncWrapper(async (req, res) => {
     const product = await Product.findById(req.params.id);
     if (!product) return res.status(404).json({ message: "Product not found" });
-    const idx = product.images.indexOf(req.params.imageName);
+
+    const imageUrl = getImageQuery(req);
+    if (!imageUrl) {
+      return res.status(400).json({ message: "Query param image is required" });
+    }
+
+    const idx = product.images.indexOf(imageUrl);
     if (idx === -1) return res.status(404).json({ message: "Image not found" });
-    removeUploadedFile(req.params.imageName);
+
+    await destroyByUrl(product.images[idx]);
     product.images.splice(idx, 1);
     await product.save();
     res.json(productController.serializeProduct(product));

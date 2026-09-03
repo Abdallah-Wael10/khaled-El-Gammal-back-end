@@ -1,19 +1,7 @@
 const Product = require("../model/product.model");
 const Category = require("../model/category.model");
 const asyncWrapper = require("../middleware/asyncwrapper");
-const fs = require("fs");
-const path = require("path");
-
-const uploadsDir = path.join(__dirname, "..", "uploads");
-
-function imageExists(filename) {
-  if (!filename) return false;
-  try {
-    return fs.existsSync(path.join(uploadsDir, filename));
-  } catch {
-    return false;
-  }
-}
+const { uploadBuffer, destroyByUrl, destroyMany } = require("../utils/cloudinaryUpload");
 
 function serializeProduct(product) {
   const data = product?.toObject ? product.toObject() : product;
@@ -23,7 +11,9 @@ function serializeProduct(product) {
     data.mainImage,
     ...(Array.isArray(data.images) ? data.images : []),
   ].filter(Boolean);
-  const availableImages = imageCandidates.filter(imageExists);
+
+  // Cloudinary (and any http) URLs are durable; include all stored values
+  const availableImages = imageCandidates.filter(Boolean);
 
   return {
     ...data,
@@ -38,7 +28,9 @@ async function assertCategoryExists(categoryName) {
   const trimmed = String(categoryName).trim();
   const category = await Category.findOne({ name: trimmed });
   if (!category) {
-    const error = new Error(`Category "${trimmed}" does not exist. Add it in Product Categories first.`);
+    const error = new Error(
+      `Category "${trimmed}" does not exist. Add it in Product Categories first.`
+    );
     error.status = 400;
     throw error;
   }
@@ -55,7 +47,7 @@ const createProduct = asyncWrapper(async (req, res) => {
     inStock,
     category,
     stock,
-    sizes 
+    sizes,
   } = req.body;
 
   const validCategory = await assertCategoryExists(category);
@@ -64,8 +56,12 @@ const createProduct = asyncWrapper(async (req, res) => {
     return res.status(400).json({ message: "Main image is required" });
   }
 
-  const mainImage = req.files.mainImage[0].filename;
-  const images = req.files.images ? req.files.images.map(file => file.filename) : [];
+  const mainUpload = await uploadBuffer(req.files.mainImage[0], "products");
+  const galleryFiles = req.files.images || [];
+  const galleryUploads = await Promise.all(
+    galleryFiles.map((file) => uploadBuffer(file, "products"))
+  );
+
   const stockCount = Number(stock);
 
   const product = new Product({
@@ -75,11 +71,11 @@ const createProduct = asyncWrapper(async (req, res) => {
     discountPrice,
     inStock,
     category: validCategory,
-    mainImage,
-    images,
+    mainImage: mainUpload.url,
+    images: galleryUploads.map((u) => u.url),
     stock: stockCount,
     initialStock: stockCount,
-    sizes: Array.isArray(sizes) ? sizes : (sizes ? [sizes] : []) 
+    sizes: Array.isArray(sizes) ? sizes : sizes ? [sizes] : [],
   });
 
   await product.save();
@@ -113,25 +109,23 @@ const updateProduct = asyncWrapper(async (req, res) => {
     category,
     stock,
     sizes,
-    oldImages // <-- الصور القديمة المتبقية بعد الحذف (من الـ frontend)
+    oldImages,
   } = req.body;
 
-  // Handle mainImage update
   if (req.files && req.files.mainImage && req.files.mainImage.length > 0) {
-    // Remove old main image
-    try {
-      fs.unlinkSync(path.join('uploads', product.mainImage));
-    } catch (e) {}
-    product.mainImage = req.files.mainImage[0].filename;
+    await destroyByUrl(product.mainImage);
+    const mainUpload = await uploadBuffer(req.files.mainImage[0], "products");
+    product.mainImage = mainUpload.url;
   }
 
-  // Handle images array update (smart merge)
   let newImages = [];
   if (req.files && req.files.images && req.files.images.length > 0) {
-    newImages = req.files.images.map(file => file.filename);
+    const uploads = await Promise.all(
+      req.files.images.map((file) => uploadBuffer(file, "products"))
+    );
+    newImages = uploads.map((u) => u.url);
   }
 
-  // oldImages: array of filenames that should remain (from frontend)
   let oldImagesArr = [];
   if (oldImages) {
     if (Array.isArray(oldImages)) {
@@ -143,16 +137,9 @@ const updateProduct = asyncWrapper(async (req, res) => {
     oldImagesArr = product.images || [];
   }
 
-  // Remove deleted images from disk
-  product.images.forEach(img => {
-    if (!oldImagesArr.includes(img)) {
-      try {
-        fs.unlinkSync(path.join('uploads', img));
-      } catch (e) {}
-    }
-  });
+  const removed = (product.images || []).filter((img) => !oldImagesArr.includes(img));
+  await destroyMany(removed);
 
-  // Final images = oldImagesArr (remaining) + newImages (added)
   product.images = [...oldImagesArr, ...newImages];
 
   product.title = title ?? product.title;
@@ -170,7 +157,6 @@ const updateProduct = asyncWrapper(async (req, res) => {
     }
     product.stock = nextStock;
   }
-  // Handle sizes as array of strings
   if (sizes) {
     if (Array.isArray(sizes)) {
       product.sizes = sizes;
@@ -188,13 +174,8 @@ const deleteProduct = asyncWrapper(async (req, res) => {
   const product = await Product.findById(req.params.id);
   if (!product) return res.status(404).json({ message: "Product not found" });
 
-  // Remove images from disk
-  try {
-    fs.unlinkSync(path.join('uploads', product.mainImage));
-    product.images.forEach(img => {
-      fs.unlinkSync(path.join('uploads', img));
-    });
-  } catch (e) {}
+  await destroyByUrl(product.mainImage);
+  await destroyMany(product.images || []);
 
   await product.deleteOne();
   res.json({ message: "Product deleted" });

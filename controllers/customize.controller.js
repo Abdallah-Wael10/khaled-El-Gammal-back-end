@@ -1,12 +1,16 @@
 const Customize = require("../model/customize.model");
 const asyncWrapper = require("../middleware/asyncwrapper");
+const { uploadBuffer, destroyByUrl, destroyMany } = require("../utils/cloudinaryUpload");
 
 // Create Customize (user fills form with images)
 const createCustomize = asyncWrapper(async (req, res) => {
   const { name, email, phone, comment, status } = req.body;
   let images = [];
   if (req.files && req.files.length > 0) {
-    images = req.files.map(file => file.filename);
+    const uploads = await Promise.all(
+      req.files.map((file) => uploadBuffer(file, "customize"))
+    );
+    images = uploads.map((u) => u.url);
   }
   const customize = new Customize({
     name,
@@ -14,7 +18,7 @@ const createCustomize = asyncWrapper(async (req, res) => {
     phone,
     comment,
     image: images,
-    status
+    status,
   });
   await customize.save();
   res.status(201).json(customize);
@@ -29,14 +33,17 @@ const getAllCustomizes = asyncWrapper(async (req, res) => {
 // Get Customize By ID (protected)
 const getCustomizeById = asyncWrapper(async (req, res) => {
   const customize = await Customize.findById(req.params.id, { __v: false });
-  if (!customize) return res.status(404).json({ message: "Customize not found" });
+  if (!customize) return res.status(404).json({ message: "Customize item not found" });
   res.json(customize);
 });
 
 // Delete Customize (protected)
 const deleteCustomize = asyncWrapper(async (req, res) => {
   const customize = await Customize.findById(req.params.id);
-  if (!customize) return res.status(404).json({ message: "Customize not found" });
+  if (!customize) return res.status(404).json({ message: "Customize item not found" });
+
+  await destroyMany(customize.image || []);
+
   await customize.deleteOne();
   res.json({ message: "Customize deleted" });
 });
@@ -44,14 +51,17 @@ const deleteCustomize = asyncWrapper(async (req, res) => {
 // Update Customize (protected)
 const updateCustomize = asyncWrapper(async (req, res) => {
   const customize = await Customize.findById(req.params.id);
-  if (!customize) return res.status(404).json({ message: "Customize not found" });
+  if (!customize) return res.status(404).json({ message: "Customize item not found" });
 
   const { name, email, phone, comment, status } = req.body;
 
-  // Handle images if sent
   let images = customize.image;
   if (req.files && req.files.length > 0) {
-    images = req.files.map(file => file.filename);
+    await destroyMany(customize.image || []);
+    const uploads = await Promise.all(
+      req.files.map((file) => uploadBuffer(file, "customize"))
+    );
+    images = uploads.map((u) => u.url);
   }
 
   customize.name = name ?? customize.name;

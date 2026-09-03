@@ -1,8 +1,8 @@
+require("dotenv").config();
 const express = require('express');
 const helmet = require('helmet');
 const app = express();
 app.use(express.json());
-require("dotenv").config();
 const cors = require('cors');
 
 const defaultOrigins = [
