@@ -12,7 +12,11 @@ const {
 } = require("../middleware/product.validation");
 const validate = require("../middleware/validate");
 const isAdmin = require("../middleware/isAdmin");
-const { uploadBuffer, destroyByUrl } = require("../utils/cloudinaryUpload");
+const {
+  uploadBuffer,
+  destroyByUrl,
+  rollbackUploadedUrls,
+} = require("../utils/mediaUpload");
 
 const MAX_GALLERY_IMAGES = 10;
 
@@ -84,10 +88,16 @@ router.post(
     if (product.images.length >= MAX_GALLERY_IMAGES) {
       return res.status(400).json({ message: "Maximum 10 gallery images allowed" });
     }
+
     const uploaded = await uploadBuffer(req.file, "products");
-    product.images.push(uploaded.url);
-    await product.save();
-    res.json(productController.serializeProduct(product));
+    try {
+      product.images.push(uploaded.url);
+      await product.save();
+      res.json(productController.serializeProduct(product));
+    } catch (err) {
+      await rollbackUploadedUrls([uploaded.url]);
+      throw err;
+    }
   })
 );
 
@@ -110,11 +120,17 @@ router.put(
     if (idx === -1) return res.status(404).json({ message: "Image not found" });
     if (!req.file) return res.status(400).json({ message: "No image uploaded" });
 
-    await destroyByUrl(product.images[idx]);
+    const previousUrl = product.images[idx];
     const uploaded = await uploadBuffer(req.file, "products");
-    product.images[idx] = uploaded.url;
-    await product.save();
-    res.json(productController.serializeProduct(product));
+    try {
+      product.images[idx] = uploaded.url;
+      await product.save();
+      await destroyByUrl(previousUrl);
+      res.json(productController.serializeProduct(product));
+    } catch (err) {
+      await rollbackUploadedUrls([uploaded.url]);
+      throw err;
+    }
   })
 );
 
@@ -135,9 +151,11 @@ router.delete(
     const idx = product.images.indexOf(imageUrl);
     if (idx === -1) return res.status(404).json({ message: "Image not found" });
 
-    await destroyByUrl(product.images[idx]);
+    const removedUrl = product.images[idx];
     product.images.splice(idx, 1);
     await product.save();
+    await destroyByUrl(removedUrl);
+
     res.json(productController.serializeProduct(product));
   })
 );

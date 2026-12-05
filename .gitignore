@@ -7,10 +7,15 @@ pnpm-debug.log*
 
 # Environment variables
 .env
+.env.*
+!.env.example
 .env.local
 .env.development.local
 .env.test.local
 .env.production.local
+
+# Cloudinary → R2 migration artifacts
+migration-output/
 
 # Logs
 logs
