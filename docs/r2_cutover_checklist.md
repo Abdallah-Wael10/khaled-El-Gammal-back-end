@@ -4,51 +4,48 @@ Operational gates for the Cloudinary → R2 migration. Code changes are separate
 
 ## Phase 0 — Preconditions
 
-- [ ] R2 bucket `khaled-el-gammal-media` exists
-- [ ] Custom domain `media.khaledelgammal.com` is Active
-- [ ] CORS allows production origins + `http://localhost:3000` (add Vercel preview only if needed)
-- [ ] Scoped R2 API token (Object Read & Write on this bucket only)
-- [ ] Backend `.env` / Render env filled from `.env.example` (`R2_*`)
-- [ ] Mongo backup path confirmed (Atlas snapshot or `mongodump`) before any rewrite
+- [x] R2 bucket `khaled-el-gammal-media` exists
+- [x] Custom domain `media.khaledelgammal.com` is Active
+- [x] CORS allows production origins + `http://localhost:3000` (add Vercel preview only if needed)
+- [x] Scoped R2 API token (Object Read & Write on this bucket only)
+- [x] Backend `.env` / Render env filled from `.env.example` (`R2_*`)
+- [x] Mongo backup path confirmed (Atlas snapshot or `mongodump`) before any rewrite
 
 ## Phase 3 — Production write cutover
 
-- [ ] Deploy backend with R2 env vars set
-- [ ] Confirm new product/gallery/customize uploads return `https://media.khaledelgammal.com/...`
-- [ ] Confirm existing Cloudinary URLs still load on the site
-- [ ] Soak 1–3 days: watch upload errors and missing-image reports
-- [ ] **Do not** rewrite Mongo yet
-- [ ] **Do not** remove Cloudinary credentials yet
+- [x] Deploy backend with R2 env vars set
+- [x] Confirm new product/gallery/customize uploads return `https://media.khaledelgammal.com/...`
+- [x] Confirm existing Cloudinary URLs still load on the site (during overlap)
+- [x] Soak: watch upload errors and missing-image reports
+- [x] Mongo rewrite deferred until Phase 5
+- [x] Cloudinary credentials kept through Phase 5
 
-**Rollback:** redeploy previous backend revision (or temporarily restore Cloudinary upload in facade). R2 objects already written can stay.
+**Rollback:** redeploy previous backend revision. R2 objects already written can stay.
 
 ## Phase 4 — Legacy copy
 
-- [ ] Run dry-run inventory: `npm run migrate:cloudinary-to-r2 -- --dry-run`
-- [ ] Run copy: `npm run migrate:cloudinary-to-r2`
-- [ ] Review `migration-output/*.jsonl` for failures
-- [ ] Spot-check public URLs on the media domain
-- [ ] Cloudinary assets remain untouched
+- [x] Run dry-run inventory: `npm run migrate:cloudinary-to-r2 -- --dry-run`
+- [x] Run copy: `npm run migrate:cloudinary-to-r2`
+- [x] Review `migration-output/*.jsonl` for failures
+- [x] Spot-check public URLs on the media domain
+- [x] Cloudinary assets remain untouched
 
 ## Phase 5 — Mongo rewrite
 
-- [ ] Fresh DB backup completed
-- [ ] Run dry-run:
-  `npm run migrate:rewrite-media-urls -- --map=migration-output/<mapping>.jsonl --dry-run`
-- [ ] Review rewrite report; resolve any `missing` rows
-- [ ] Run rewrite without `--dry-run`
-- [ ] Verify shop, product detail, gallery, customize/admin
-- [ ] Keep mapping JSONL for rollback (restore Cloudinary URLs from map if needed)
+- [x] Fresh DB backup completed
+- [x] Run dry-run rewrite and review report
+- [x] Run rewrite without `--dry-run`
+- [x] Verify shop, product detail, gallery, customize/admin
+- [x] Keep mapping JSONL for rollback/audit
+- [x] `npm run migrate:check-cloudinary-refs` → `readyToDecommission: true`
 
-## Phase 6 — Decommission Cloudinary (after ≥7 day stable window)
+## Phase 6 — Decommission Cloudinary from app runtime
 
-Only when unresolved mappings = 0 and the live site has no Cloudinary image refs:
+- [x] `npm run migrate:check-cloudinary-refs` exits 0 (`readyToDecommission: true`)
+- [x] Remove `cloudinary` package and `config/cloudinary.js`
+- [x] Simplify `utils/mediaUpload.js` destroy path to R2-only
+- [x] Remove Cloudinary hostname from frontend `next.config.mjs` remotePatterns
+- [ ] Remove Cloudinary env vars from Render / local `.env` (operator)
+- [ ] Cancel Cloudinary account only after deploy is stable (operator)
 
-- [ ] `npm run migrate:check-cloudinary-refs` exits 0 (`readyToDecommission: true`)
-- [ ] Remove Cloudinary env vars from Render
-- [ ] Remove `cloudinary` package and `config/cloudinary.js`
-- [ ] Simplify `utils/mediaUpload.js` destroy path to R2-only
-- [ ] Remove Cloudinary hostname from frontend `next.config.mjs` remotePatterns
-- [ ] Cancel Cloudinary account only after the above
-
-**Note:** New uploads already use R2 only (`utils/mediaUpload.js` → `services/storage/r2Storage.js`). Cloudinary remains only for dual-delete of legacy URLs and the migration scripts until this phase.
+**Note:** App uploads/deletes use R2 only. Historical `scripts/migrate-cloudinary-to-r2.js` requires a temporary `npm install cloudinary` if ever re-run.

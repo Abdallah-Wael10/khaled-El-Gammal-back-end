@@ -9,6 +9,7 @@ const {
   createProductValidation,
   updateProductValidation,
   idValidation,
+  listProductsValidation,
 } = require("../middleware/product.validation");
 const validate = require("../middleware/validate");
 const isAdmin = require("../middleware/isAdmin");
@@ -44,8 +45,8 @@ router.post(
   productController.createProduct
 );
 
-// Get All Products
-router.get("/", productController.getAllProducts);
+// Get All Products (paginated)
+router.get("/", listProductsValidation, validate, productController.getAllProducts);
 
 // Get Product By ID
 router.get("/:id", idValidation, validate, productController.getProductById);

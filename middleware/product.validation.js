@@ -1,4 +1,5 @@
-const { body, param } = require('express-validator');
+const { body, param, query } = require('express-validator');
+const { MAX_LIMIT } = require('../utils/pagination');
 
 const discountAmountValidation = body('discountPrice')
   .custom((value, { req }) => {
@@ -57,4 +58,41 @@ exports.updateProductValidation = [
 
 exports.idValidation = [
   param('id').isMongoId().withMessage('Invalid product ID')
+];
+
+exports.listProductsValidation = [
+  query('page')
+    .optional({ values: 'falsy' })
+    .isInt({ min: 1 })
+    .withMessage('page must be an integer >= 1')
+    .toInt(),
+  query('limit')
+    .optional({ values: 'falsy' })
+    .isInt({ min: 1, max: MAX_LIMIT })
+    .withMessage(`limit must be an integer between 1 and ${MAX_LIMIT}`)
+    .toInt(),
+  query('category')
+    .optional({ values: 'falsy' })
+    .isString()
+    .trim()
+    .isLength({ max: 120 })
+    .withMessage('category must be a string'),
+  query('inStock')
+    .optional({ values: 'falsy' })
+    .isIn(['true', 'false', '1', '0'])
+    .withMessage('inStock must be true or false'),
+  query('search')
+    .optional({ values: 'falsy' })
+    .isString()
+    .trim()
+    .isLength({ max: 200 })
+    .withMessage('search must be a string up to 200 characters'),
+  query('discounted')
+    .optional({ values: 'falsy' })
+    .isIn(['true', 'false', '1', '0'])
+    .withMessage('discounted must be true or false'),
+  query('sort')
+    .optional({ values: 'falsy' })
+    .isIn(['newest', 'price_asc', 'price_desc'])
+    .withMessage('sort must be newest, price_asc, or price_desc'),
 ];

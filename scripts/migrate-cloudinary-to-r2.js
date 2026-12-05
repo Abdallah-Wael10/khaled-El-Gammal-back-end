@@ -1,6 +1,10 @@
 /**
  * Copy Cloudinary image assets to Cloudflare R2.
  *
+ * Historical migration tool (Phase 4). Cloudinary was removed from app runtime
+ * in Phase 6. To re-run this script temporarily:
+ *   npm install cloudinary
+ *
  * Usage:
  *   node scripts/migrate-cloudinary-to-r2.js --dry-run
  *   node scripts/migrate-cloudinary-to-r2.js

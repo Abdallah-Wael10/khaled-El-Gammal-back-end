@@ -1,9 +1,4 @@
-const cloudinary = require("../config/cloudinary");
 const r2Storage = require("../services/storage/r2Storage");
-
-function isCloudinaryUrl(imageUrl) {
-  return typeof imageUrl === "string" && /res\.cloudinary\.com/i.test(imageUrl);
-}
 
 function isR2PublicUrl(imageUrl) {
   const publicBase = (process.env.R2_PUBLIC_URL || "https://media.khaledelgammal.com").replace(
@@ -17,42 +12,6 @@ function isR2PublicUrl(imageUrl) {
     return url.hostname.toLowerCase() === base.hostname.toLowerCase();
   } catch {
     return false;
-  }
-}
-
-/**
- * Extract Cloudinary public_id from a secure_url.
- * Legacy local filenames (no cloudinary host) return null.
- */
-function extractPublicId(imageUrl) {
-  if (!isCloudinaryUrl(imageUrl)) return null;
-
-  try {
-    const pathname = new URL(imageUrl).pathname;
-    const uploadMarker = "/upload/";
-    const idx = pathname.indexOf(uploadMarker);
-    if (idx === -1) return null;
-
-    let rest = pathname.slice(idx + uploadMarker.length);
-    rest = rest.replace(/^v\d+\//, "");
-    rest = decodeURIComponent(rest);
-    return rest.replace(/\.[^/.]+$/, "");
-  } catch {
-    return null;
-  }
-}
-
-function assertCloudinaryConfigured() {
-  if (
-    !process.env.CLOUDINARY_CLOUD_NAME ||
-    !process.env.CLOUDINARY_API_KEY ||
-    !process.env.CLOUDINARY_API_SECRET
-  ) {
-    const error = new Error(
-      "Cloudinary is not configured. Set CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET."
-    );
-    error.status = 500;
-    throw error;
   }
 }
 
@@ -83,45 +42,27 @@ async function rollbackUploadedUrls(urls = []) {
 }
 
 /**
- * Destroy an object by stored URL.
- * Dual-delete during Cloudinary → R2 overlap:
- * - Cloudinary host → Cloudinary destroy
+ * Destroy an object by stored URL (R2 only).
  * - R2 public media host → R2 DeleteObject
- * - Legacy /uploads or unknown → no-op
+ * - Leftover Cloudinary / legacy /uploads / unknown → no-op (warn for Cloudinary)
  */
 async function destroyByUrl(imageUrl) {
   if (!imageUrl || typeof imageUrl !== "string") return;
 
-  if (isCloudinaryUrl(imageUrl)) {
-    const publicId = extractPublicId(imageUrl);
-    if (!publicId) return;
-
-    try {
-      if (
-        !process.env.CLOUDINARY_CLOUD_NAME ||
-        !process.env.CLOUDINARY_API_KEY ||
-        !process.env.CLOUDINARY_API_SECRET
-      ) {
-        console.warn(
-          "Cloudinary destroy skipped (credentials removed); leftover URL:",
-          publicId
-        );
-        return;
-      }
-      assertCloudinaryConfigured();
-      await cloudinary.uploader.destroy(publicId, { resource_type: "image" });
-    } catch (err) {
-      console.error("Cloudinary destroy failed:", publicId, err.message || err);
-    }
+  if (/res\.cloudinary\.com/i.test(imageUrl)) {
+    console.warn(
+      "Cloudinary destroy skipped (runtime decommissioned); leftover URL:",
+      imageUrl
+    );
     return;
   }
 
-  if (isR2PublicUrl(imageUrl)) {
-    try {
-      await r2Storage.deleteByPublicUrl(imageUrl);
-    } catch (err) {
-      console.error("R2 destroy failed:", imageUrl, err.message || err);
-    }
+  if (!isR2PublicUrl(imageUrl)) return;
+
+  try {
+    await r2Storage.deleteByPublicUrl(imageUrl);
+  } catch (err) {
+    console.error("R2 destroy failed:", imageUrl, err.message || err);
   }
 }
 
@@ -134,7 +75,5 @@ module.exports = {
   destroyByUrl,
   destroyMany,
   rollbackUploadedUrls,
-  extractPublicId,
-  isCloudinaryUrl,
   isR2PublicUrl,
 };

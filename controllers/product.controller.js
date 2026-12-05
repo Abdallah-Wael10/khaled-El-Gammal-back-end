@@ -7,6 +7,53 @@ const {
   destroyMany,
   rollbackUploadedUrls,
 } = require("../utils/mediaUpload");
+const {
+  DEFAULT_PAGE,
+  DEFAULT_LIMIT,
+  resolvePagination,
+  buildPaginationMeta,
+} = require("../utils/pagination");
+
+function parseBooleanQuery(value) {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (value === true || value === "true" || value === "1") return true;
+  if (value === false || value === "false" || value === "0") return false;
+  return undefined;
+}
+
+function escapeRegex(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function buildProductListFilter(query = {}) {
+  const filter = {};
+
+  if (query.category) {
+    filter.category = String(query.category).trim();
+  }
+
+  const inStock = parseBooleanQuery(query.inStock);
+  if (inStock !== undefined) {
+    filter.inStock = inStock;
+  }
+
+  const discounted = parseBooleanQuery(query.discounted);
+  if (discounted === true) {
+    filter.discountPrice = { $gt: 0 };
+  }
+
+  if (query.search) {
+    const pattern = escapeRegex(String(query.search).trim());
+    if (pattern) {
+      filter.$or = [
+        { title: { $regex: pattern, $options: "i" } },
+        { category: { $regex: pattern, $options: "i" } },
+      ];
+    }
+  }
+
+  return filter;
+}
 
 function serializeProduct(product) {
   const data = product?.toObject ? product.toObject() : product;
@@ -96,10 +143,60 @@ const createProduct = asyncWrapper(async (req, res) => {
   }
 });
 
-// Get All Products
+// Get All Products (paginated)
 const getAllProducts = asyncWrapper(async (req, res) => {
-  const products = await Product.find({}, { __v: false });
-  res.json(products.map(serializeProduct));
+  const page = Number(req.query.page) || DEFAULT_PAGE;
+  const limit = Number(req.query.limit) || DEFAULT_LIMIT;
+  const sort = req.query.sort || "newest";
+  const filter = buildProductListFilter(req.query);
+
+  const total = await Product.countDocuments(filter);
+  const pagination = resolvePagination({ page, limit, total });
+
+  let products;
+
+  if (sort === "price_asc" || sort === "price_desc") {
+    const rows = await Product.aggregate([
+      { $match: filter },
+      {
+        $addFields: {
+          sellingPrice: {
+            $max: [
+              0,
+              {
+                $subtract: [
+                  { $ifNull: ["$price", 0] },
+                  { $ifNull: ["$discountPrice", 0] },
+                ],
+              },
+            ],
+          },
+        },
+      },
+      {
+        $sort: {
+          sellingPrice: sort === "price_asc" ? 1 : -1,
+          createdAt: -1,
+          _id: 1,
+        },
+      },
+      { $skip: pagination.skip },
+      { $limit: pagination.limit },
+      { $project: { __v: 0, sellingPrice: 0 } },
+    ]);
+    products = rows;
+  } else {
+    products = await Product.find(filter, { __v: false })
+      .sort({ createdAt: -1, _id: 1 })
+      .skip(pagination.skip)
+      .limit(pagination.limit)
+      .lean();
+  }
+
+  res.json({
+    data: products.map(serializeProduct),
+    meta: buildPaginationMeta(pagination),
+  });
 });
 
 // Get Product By ID
